@@ -1,0 +1,14 @@
+name: axiom-ple
+model_api: google-cloud/gemini-4-carbon
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  AXIOM_MODE: "full"
+  AXIOM_MAX_TURNS: "160"
+  AXIOM_AUDIT_TURNS: "12"
+  AXIOM_VISION: "auto"
+  MAX_OUTPUT_TOKENS: "16384"
+  COMPACT_AT_TOKENS: "60000"
+  REASONING_EFFORT: "high"
