@@ -2,6 +2,7 @@
 # Run by the owner inside WSL 2, with Docker Desktop WSL integration enabled.
 # This does not submit anything or configure/use paid model credentials.
 set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
 source_repo="${1:-/mnt/c/Users/VANDAN/Documents/ChatGPT/Bounty/axiom-ple}"
 root="${2:-$HOME/axiom-ple-competition}"
 command -v git >/dev/null || { echo 'Install Linux git first.'; exit 1; }

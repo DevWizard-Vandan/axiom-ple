@@ -21,6 +21,7 @@ def main():
     p.add_argument("--max-output-tokens", type=int, default=16384)
     p.add_argument("--compact-at", type=int, default=60000)
     p.add_argument("--effort", default="high")
+    p.add_argument("--model-base-url", default="https://llm.example.org/v1", help="Placeholder for an openai-compatible local model; override with kit --model-base-url")
     a = p.parse_args()
     source, dest = a.source.resolve(), a.destination.resolve()
     if dest.exists() or source == dest or source in dest.parents:
@@ -31,6 +32,10 @@ def main():
     y = dest / "submission.yaml"
     d = yaml.safe_load(y.read_text(encoding="utf-8"))
     d["name"], d["model_api"] = a.name, a.model
+    if a.model.startswith("openai-compatible/"):
+        d["model_base_url"] = a.model_base_url
+    else:
+        d.pop("model_base_url", None)
     d["env"].update(AXIOM_MODE=a.mode, AXIOM_MAX_TURNS=str(a.max_turns), AXIOM_AUDIT_TURNS=str(a.audit_turns),
                     MAX_OUTPUT_TOKENS=str(a.max_output_tokens), COMPACT_AT_TOKENS=str(a.compact_at), REASONING_EFFORT=a.effort)
     y.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8", newline="\n")
