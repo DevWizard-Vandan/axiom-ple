@@ -507,11 +507,14 @@ class AxiomAgent(core.Agent):
                     registration["preparation"] = await self.checkpoint_zip(prepare=True)
                     result = json.dumps(registration)
             elif name == "build_member" and self.pack_enabled:
-                member, code = args["member"], args["python"]
+                member, code = args.get("member"), args.get("python")
                 matches = [i["path"] for i in self.contract if "stage" in i and member in i["members"]
                            and (not args.get("archive") or args["archive"] == i["path"])]
-                if len(matches) != 1 or not isinstance(code, str) or not code.strip():
-                    raise ValueError("Specify one registered member and Python generator. Include archive path if ambiguous.")
+                if not isinstance(code, str) or not code.strip():
+                    raise ValueError("Supply a nonempty Python generator in the python argument.")
+                if len(matches) != 1:
+                    raise ValueError("Use an exact relative member name. Omit archive unless ambiguous. Registered choices: "
+                                     + core.clip(json.dumps({i["path"]: i["members"] for i in self.contract if "stage" in i}), 280))
                 reports = await self.checkpoint_zip(build={"member": member, "python": code}, archive=matches[0])
                 report = reports[matches[0]]
                 result = json.dumps(report)
@@ -757,7 +760,13 @@ class AxiomAgent(core.Agent):
             pending = {k: v for k, v in pending.items() if v}
             if pending and self.phase == "worker" and self.turns % 12 == 0:
                 build_turn = True
-                self.tools = [t for t in original_tools if t["function"]["name"] in {"build_member", "record_evidence", "set_deliverables"}]
+                self.tools = [t for t in original_tools if t["function"]["name"] in {"record_evidence", "set_deliverables"}]
+                names = sorted({m for members in pending.values() for m in members})
+                choices = {"member": {"type": "string", "enum": names}, "python": STR}
+                if sum("stage" in i for i in self.contract) > 1:
+                    choices["archive"] = {"type": "string", "enum": sorted(pending)}
+                self.tools.append(core.tool("build_member", "Generate one missing file using Python in the task sandbox (45s). Import os and save to os.environ['AXIOM_OUTPUT']. The ZIP is updated automatically.",
+                                            list(choices), **choices))
                 self.messages.append({"role": "user", "content":
                     "Choose one missing member supported by your verified inputs. Use build_member now. "
                     "Import os and save to os.environ['AXIOM_OUTPUT']. Check the result before continuing. "
@@ -856,7 +865,19 @@ class AxiomAgent(core.Agent):
                 continue
             nudges, head = 0, ""
             for call, args in zip(reply.calls.values(), arguments):
+                before_failures = self.fail_count
                 result = await self.run_tool(call["name"], args) if isinstance(args, dict) else args
+                if build_turn or call["name"] == "build_member":
+                    action = call["name"] if call["name"] in {"build_member", "set_deliverables", "record_evidence"} else "other"
+                    outcome = "invalid_args" if not isinstance(args, dict) else (
+                        "failed" if self.fail_count > before_failures else "returned")
+                    if action == "build_member" and outcome == "failed":
+                        if "exact relative member name" in result:
+                            outcome = "member_mismatch"
+                        elif "nonempty Python generator" in result:
+                            outcome = "missing_code"
+                    self._progress("delivery_" + action + "_" + outcome)
+                    await self.session.log(f"axiom: delivery {action} {outcome}")
                 if reply.finish == "length" and isinstance(args, str):
                     result += "\nTool arguments were truncated at the output limit. Write large scripts in small verified parts."
                 self.messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})

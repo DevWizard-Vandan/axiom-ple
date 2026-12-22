@@ -29,6 +29,9 @@ def summarize(trial, expected):
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             if not line.startswith("harness: axiom:"):
                 continue
+            action = re.fullmatch(r"harness: axiom: delivery (build_member|set_deliverables|record_evidence|other) (failed|returned|invalid_args|member_mismatch|missing_code)", line)
+            if action:
+                events.append(" ".join(action.groups()))
             if line.startswith("harness: axiom: turn="):
                 report["last_turn"] = {k: int(v) for k, v in re.findall(
                     r"\b(turn|calls|registered|failures)=(\d{1,9})\b", line)}

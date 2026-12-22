@@ -68,7 +68,7 @@ for row in rows:
         ids.append(cid)
     if name.startswith('plebench-serve-'):
         progress = []
-        for raw in docker('logs','--tail','80',cid,merge_stderr=True).splitlines():
+        for raw in docker('logs','--tail','3000',cid,merge_stderr=True).splitlines():
             if not raw.startswith('AXIOM_PROGRESS '):
                 continue
             try:
@@ -78,6 +78,25 @@ for row in rows:
                     progress.append({k:event[k] for k in fields if k in event and isinstance(event[k], (int,float,str,type(None)))})
             except (ValueError, TypeError):
                 pass
+        prompts = [e for e in progress if e.get('event') == 'member_checkpoint']
+        checks = [e for e in progress if e.get('event') == 'zip_checkpoint']
+        print('  Retained history: member prompts=%d, ZIP checks=%d, checks with errors=%d, peak packed=%d' %
+              (len(prompts), len(checks), sum(bool(e.get('package_errors')) for e in checks),
+               max((e['packed_members'] for e in checks if isinstance(e.get('packed_members'),int)),default=0)))
+        for prompt in prompts[-6:]:
+            turn = prompt.get('turns')
+            if not isinstance(turn, int):
+                continue
+            following = [e for e in progress if e.get('turns') == turn + 1]
+            after = next((e for e in following if e.get('event') == 'request_start'), None)
+            if after is None:
+                continue
+            events = [e for e in following if e.get('event') in ('zip_checkpoint','zip_prepare')]
+            print('  After prompt at turn %d: ZIP events=%d, failures %s -> %s, packed=%s' %
+                  (turn, len(events), prompt.get('failures'), after.get('failures'), after.get('packed_members')))
+        delivery = [e['event'] for e in progress if str(e.get('event', '')).startswith('delivery_')]
+        if delivery:
+            print('  Recent delivery actions:', ', '.join(delivery[-6:]))
         print('  Recent harness progress (new builds only):', flush=True)
         for event in progress[-5:]:
             print('  ' + json.dumps(event), flush=True)

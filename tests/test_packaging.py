@@ -111,6 +111,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(kwargs["tool_choice"], "required")
                 names = [t["function"]["name"] for t in a.tools]
                 self.assertIn("build_member", names)
+                schema = a.tools[names.index("build_member")]["function"]["parameters"]
+                self.assertEqual(schema["properties"]["member"]["enum"], ["table.csv"])
+                self.assertNotIn("archive", schema["properties"])
                 self.assertNotIn("write_file", names)
                 self.assertIn("table.csv", a.messages[-1]["content"])
                 raise RuntimeError("synthetic checkpoint reached")
