@@ -102,7 +102,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_checkpoint_redirects_scratch_work(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
             a = harness.AxiomAgent(SyntheticTask(td), "full")
-            a.turns = 12
+            a.turns = 6
             await a.run_tool("set_deliverables", {"items":[{"path":"/out/test.zip","members":["table.csv"]}]})
             await a.verify_deliverables()
             await a.run_tool("write_file", {"path":"/tmp/notes","content":"length 4 m"})
@@ -145,6 +145,21 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             with zipfile.ZipFile(dst) as z:
                 self.assertEqual(z.read("data/report.csv"), b"x,y\n2,4")
             self.assertEqual((await a.verify_deliverables())[0]["status"], "pass")
+
+    async def test_failed_save_repaired_without_losing_partial_archive(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
+            a = harness.AxiomAgent(SyntheticTask(td), "full")
+            await a.run_tool("set_deliverables", {"items":[{"path":"/out/test.zip","members":["memo.txt","table.csv"]}]})
+            await a.run_tool("build_member", {"member":"memo.txt","python":"OUT.write_text('Length measured in mm')"})
+            failed = await a.run_tool("build_member", {"member":"table.csv","python":"length=2*3"})
+            self.assertIn("repair_member", failed)
+            self.assertEqual(a.output_status["packed_members"], 1)
+            self.assertTrue((await a.run_tool("repair_member", {"member":"memo.txt","old":"","new":"pass"})).startswith("error:"))
+            repaired = await a.run_tool("repair_member", {"member":"table.csv","old":"","new":"OUT.write_text(str(length))"})
+            self.assertEqual(json.loads(repaired)["status"], "complete")
+            self.assertIsNone(a.failed_build)
+            with zipfile.ZipFile(Path(td)/"out/test.zip") as z:
+                self.assertEqual(z.read("table.csv"), b"6")
 
     async def test_manual_zip_is_explicit(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):

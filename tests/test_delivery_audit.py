@@ -3,10 +3,14 @@ import tempfile
 import unittest
 from pathlib import Path
 import zipfile
-from experiments.audit_delivery import summarize, inspect_export
+from experiments.audit_delivery import summarize, inspect_export, package_error
 
 
 class DeliveryAuditTests(unittest.TestCase):
+    def test_redacted_failure_categories(self):
+        self.assertEqual(package_error("Generator must save a nonempty file to private"), "missing or empty generator output")
+        self.assertEqual(package_error("Generator failed: ModuleNotFoundError: private"), "generator ModuleNotFoundError")
+
     def test_export_partial_and_bad_inner_format(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "output.zip"
@@ -18,6 +22,7 @@ class DeliveryAuditTests(unittest.TestCase):
             report = inspect_export(path, {"private.xlsx","doc.pdf","table.csv","plan.dxf"})
             self.assertEqual(report["status"], "CRC checked")
             self.assertEqual(report["missing_registered"], 2)
+            self.assertEqual(report["missing_types"], {".dxf":1, ".csv":1})
             self.assertEqual(report["unregistered"], 1)
             self.assertFalse(report["members"][0]["office_main_part"])
             self.assertTrue(report["members"][1]["pdf_header"])

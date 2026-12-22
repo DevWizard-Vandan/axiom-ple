@@ -8,6 +8,13 @@ import subprocess
 import tempfile
 import zipfile
 
+GENERATOR = """import os, sys
+from pathlib import Path
+out = Path(os.environ['AXIOM_OUTPUT'])
+code = sys.argv.pop()
+exec(compile(code, '<generator>', 'exec'), {'__name__': '__main__', 'OUT': out, 'os': os, 'Path': Path})
+"""
+
 
 def member_path(root, name):
     if not isinstance(name, str) or not name or "\\" in name or ":" in name or "\x00" in name:
@@ -55,14 +62,14 @@ def checkpoint(target, stage, members, previous=None, prepare=False, build=None)
         with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
             candidate = Path(scratch) / output.name
             with tempfile.TemporaryFile() as log:
-                proc = subprocess.run([sys.executable, "-c", build["python"]],
+                proc = subprocess.run([sys.executable, "-c", GENERATOR, build["python"]],
                                       env=dict(os.environ, AXIOM_OUTPUT=str(candidate)),
                                       stdout=log, stderr=subprocess.STDOUT, timeout=45)
                 if proc.returncode:
                     log.seek(max(0, log.tell() - 1200))
                     raise ValueError("Generator failed: " + log.read().decode(errors="replace")[-200:])
             if candidate.is_symlink() or not candidate.is_file() or not candidate.stat().st_size:
-                raise ValueError("Generator must save a nonempty file to os.environ['AXIOM_OUTPUT']")
+                raise ValueError("Generator must save a nonempty file to OUT. Run the writer and close the file before returning.")
             os.replace(candidate, output)
     ready = {k: p for k, p in paths.items() if p.is_file() and p.stat().st_size}
     missing = sorted(set(paths) - set(ready))

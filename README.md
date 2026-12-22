@@ -243,13 +243,21 @@ remain uncertain.
 The V6 audit recorded 15 waiting checkpoints and 11 direct write actions.
 None of those actions targeted staging. The last check lacked all five
 registered members. The provider/deadline stop did not identify which
-condition ended the run. V7 packaged at least one member by turn 86. The local wind trial
+condition ended the run. V7 packaged its first member at turn 86. The local wind trial
 finished in 2,592 seconds with a score of 0.000. The kit exported the
-task without a refusal. Archive completeness and content quality still
-need verification. Later changes to member selection and diagnostics
-have only been tested offline.
+task without a refusal. The 10,681-byte archive contained a workbook and
+Markdown file. Three registered members were missing (PDF, DXF and
+another workbook). The last generator exited without leaving a nonempty
+output at the expected path. The audit cannot identify which member
+that generator targeted or establish the reason for the zero score.
 
-The RunPod launcher enables AXIOM_STAGE_ZIP for V7. Register exact member
+### V8 local generator repair
+
+V8 has only been tested offline. The harness keeps the last failed
+generator in memory so repair_member can replace a unique fragment or
+append a missing save call. The original ZIP survives a failed generator.
+
+The RunPod launcher enables AXIOM_STAGE_ZIP for V8. Register exact member
 names from the task in set_deliverables. Registration now prepares the stage and nested member directories and
 reports the result. ZIPs without named members require manual packaging.
 The returned stage directory is
@@ -260,10 +268,11 @@ a CRC read-back and atomic replacement. Unrecognized existing archives
 are preserved. Partial archives are marked incomplete in the checks.
 The harness verifies ZIP structure only. An agent must still review the
 engineering content and ensure the registered member list is complete.
-Every 12 worker turns, when a checkpoint reports missing members, the
+Every six worker turns, when a checkpoint reports missing members, the
 agent can generate one member, record a specific blocker, or correct its
 registration. The full tool set returns the next turn. The build_member
 tool runs Python in the task container for up to 45 seconds. Save the
-requested file to os.environ['AXIOM_OUTPUT']. A successful nonempty
+requested file to the predefined Path named OUT. The AXIOM_OUTPUT
+environment variable also remains available. A successful nonempty
 output replaces the staged member and triggers packaging. Scratch writes
 no longer postpone this prompt.

@@ -10,6 +10,27 @@ import io
 from pathlib import PurePosixPath
 
 
+def package_error(reason):
+    """Only emit fixed categories. Never return snippets of code or task data."""
+    reason = str(reason)
+    if "timed out" in reason or "TimeoutExpired" in reason:
+        return "timeout"
+    if "Generator must save" in reason:
+        return "missing or empty generator output"
+    if reason.startswith("Generator failed"):
+        for name in ("ModuleNotFoundError", "ImportError", "FileNotFoundError", "PermissionError",
+                     "AttributeError", "KeyError", "NameError", "IndexError", "ValueError",
+                     "SyntaxError", "TypeError", "ZeroDivisionError", "AssertionError", "OSError"):
+            if name + ":" in reason:
+                return "generator " + name
+        return "generator process failed"
+    if "read-back verification" in reason:
+        return "ZIP verification failed"
+    if "output changed" in reason:
+        return "destination changed"
+    return "unclassified helper error"
+
+
 def inspect_export(path, registered=None):
     """Inspect generated files only, without extracting or executing them."""
     if not path.is_file():
@@ -27,6 +48,9 @@ def inspect_export(path, registered=None):
                 report.update(registered_count=len(registered),
                               missing_registered=len(registered - names),
                               unregistered=len(names - registered))
+                report["missing_types"] = dict(Counter(
+                    ext if ext in {".xlsx",".docx",".pdf",".csv",".md",".txt",".json",".dxf",".ifc",".py",".png",".zip"} else "other"
+                    for ext in (PurePosixPath(m).suffix.lower() for m in registered - names)))
             if len(files) > 200 or sum(i.file_size for i in files) > 128 * 1024**2:
                 return dict(report, status="inspection size limit")
             report["members"] = []
@@ -80,7 +104,7 @@ def summarize(trial, expected, export=None):
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             if not line.startswith("harness: axiom:"):
                 continue
-            action = re.fullmatch(r"harness: axiom: delivery (build_member|set_deliverables|record_evidence|other) (failed|returned|invalid_args|member_mismatch|missing_code)", line)
+            action = re.fullmatch(r"harness: axiom: delivery (build_member|repair_member|set_deliverables|record_evidence|other) (failed|returned|invalid_args|member_mismatch|missing_code)", line)
             if action:
                 events.append(" ".join(action.groups()))
             if line.startswith("harness: axiom: turn="):
@@ -141,6 +165,9 @@ def summarize(trial, expected, export=None):
                         if state not in ("prepared", "waiting", "partial", "complete", "external", "preserved", "error"):
                             raise ValueError
                         summary = {"step": sid, "status": state}
+                        if state == "error":
+                            summary["category"] = package_error(data.get("reason"))
+                            report.setdefault("zip_errors", []).append(summary)
                         if state in ("waiting", "partial", "complete") and isinstance(data.get("missing"), list):
                             members = data.get("packed", []) + data["missing"]
                             if members and all(isinstance(m, str) for m in members):
