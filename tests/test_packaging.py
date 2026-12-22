@@ -47,6 +47,12 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(checkpoint(self.out, self.stage, ["a"])["status"], "external")
         self.assertEqual(self.out.read_bytes(), b"existing")
 
+    def test_prepare_validates_before_creating_directories(self):
+        for members in [["nested/a", "../bad"], ["nested/a", "nested"]]:
+            with self.assertRaises(ValueError):
+                checkpoint(self.out, self.stage, members, prepare=True)
+        self.assertEqual(list(self.stage.iterdir()), [])
+
     def test_bad_members(self):
         for members in [["../private"], ["/absolute"], ["a", "a"], ["..\\bad"], ["."], ["C:/bad"], []]:
             with self.assertRaises(ValueError):
@@ -93,22 +99,33 @@ class SyntheticTask:
 
 
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_zip_is_explicit(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
+            a = harness.AxiomAgent(SyntheticTask(td), "full")
+            result = json.loads(await a.run_tool("set_deliverables", {"items":[{"path":"/out/report.zip"}]}))
+            self.assertIn("inactive", result["next"])
+            self.assertNotIn("stage", result["registered"][0])
+            self.assertEqual(list(Path(td).iterdir()), [])
+
     async def test_real_file_through_contract_and_compaction(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
             a = harness.AxiomAgent(SyntheticTask(td), "full")
             a.rolling_context = True
             a.messages = [{"role":"system","content":"test"},{"role":"user","content":"test"}]
             registration = json.loads(await a.run_tool("set_deliverables", {"items":[
-                {"path":"/output/test.zip","members":["summary.csv","report.txt"]}]}))
+                {"path":"/output/test.zip","members":["summary.csv","nested/report.txt"]}]}))
             stage = registration["registered"][0]["stage"]
+            self.assertEqual(registration["preparation"]["/output/test.zip"]["status"], "prepared")
+            self.assertTrue((Path(td)/stage.lstrip("/")/"nested").is_dir())
+            self.assertFalse(any(p.is_file() for p in Path(td).rglob("*")))
             await a.run_tool("write_file", {"path":stage+"/summary.csv","content":"x,y\n2,4\n"})
             self.assertTrue((Path(td)/"output/test.zip").exists())
             self.assertEqual((await a.verify_deliverables())[0]["status"], "fail")
             a.messages.extend([{"role":"assistant", "content":"abc"*6000} for _ in range(6)])
             self.assertTrue(await a.compact(force=True))
             self.assertIn(stage + "/summary.csv", a.memory_message["content"])
-            await a.run_tool("write_file", {"path":stage+"/report.txt","content":"For x=2, x squared is 4."})
+            await a.run_tool("write_file", {"path":stage+"/nested/report.txt","content":"For x=2, x squared is 4."})
             self.assertEqual((await a.verify_deliverables())[0]["status"], "pass")
             with zipfile.ZipFile(Path(td)/"output/test.zip") as z:
                 self.assertEqual(z.read("summary.csv"), b"x,y\n2,4\n".replace(b"\n",os.linesep.encode()))
-                self.assertEqual(z.read("report.txt"), b"For x=2, x squared is 4.")
+                self.assertEqual(z.read("nested/report.txt"), b"For x=2, x squared is 4.")

@@ -170,6 +170,8 @@ class AxiomAgent(core.Agent):
                 "phase": self.phase, "turns": self.turns, "requests": self.requests,
                 "tools": self.tool_count, "failures": self.fail_count,
                 "registered_outputs": len(self.contract), "cycle_recoveries": self.cycle_recoveries,
+                "staged_archives": sum("stage" in item for item in self.contract),
+                "package_errors": sum(r.get("status") == "error" for r in self.pack_report.values()),
                 "estimated_usd": round(self.cost_estimate, 4), **self.output_status, **metrics}), file=sys.stderr, flush=True)
 
     def _local_time_left(self):
@@ -300,11 +302,14 @@ class AxiomAgent(core.Agent):
             self.output_status = {}
             self.pack_report = {}
             self.empty_checks = 0
+        guidance = []
         if any("stage" in item for item in staged):
-            return json.dumps({"registered": staged, "next": "Write each real member at stage/<exact member name>, creating directories as needed. Store scratch scripts outside stage. Call checkpoint_zip now after each substantive file, then inspect it. Missing members remain incomplete."})
-        return json.dumps({"registered": staged, "next": "Build substantive engineering outputs from verified project inputs; verify before final."})
+            guidance.append("Write each real member at stage/<exact member name>. Store scratch scripts outside stage. Call checkpoint_zip after each substantive file, then inspect it. Missing members remain incomplete.")
+        if self.pack_enabled and any(i["path"].lower().endswith(".zip") and not i["members"] for i in staged):
+            guidance.append("Automatic packaging is inactive for ZIPs without members. Register exact member names from the brief if specified. Otherwise build the requested ZIP directly and verify it.")
+        return json.dumps({"registered": staged, "next": " ".join(guidance) or "Build substantive engineering outputs from verified project inputs; verify before final."})
 
-    async def checkpoint_zip(self):
+    async def checkpoint_zip(self, prepare=False):
         code = (HERE / "task_package.py").read_text(encoding="utf-8")
         reports = {}
         for item in self.contract:
@@ -312,7 +317,7 @@ class AxiomAgent(core.Agent):
                 continue
             path = item["path"]
             args = dict(target=path, stage=item["stage"], members=item["members"],
-                        previous=self.package_digest.get(path))
+                        previous=self.package_digest.get(path), prepare=prepare)
             try:
                 response = await self.session.exec("python3 -c " + shlex.quote(code) + " " +
                                                    shlex.quote(json.dumps(args)), 60)
@@ -325,6 +330,9 @@ class AxiomAgent(core.Agent):
             except (taskbridge.TaskError, KeyError, TypeError, ValueError, OSError) as exc:
                 report = {"status": "error", "reason": type(exc).__name__}
             reports[path] = report
+        if prepare:
+            self._progress("zip_prepare", package_errors=sum(r.get("status") != "prepared" for r in reports.values()))
+            return reports
         self.pack_report = reports
         if reports:
             self._progress("zip_checkpoint", packed_members=sum(len(r.get("packed", [])) for r in reports.values()))
@@ -488,6 +496,10 @@ class AxiomAgent(core.Agent):
                 result = await self.inspect_source(**args)
             elif name == "set_deliverables":
                 result = self.set_deliverables(**args)
+                if any("stage" in item for item in self.contract):
+                    registration = json.loads(result)
+                    registration["preparation"] = await self.checkpoint_zip(prepare=True)
+                    result = json.dumps(registration)
             elif name == "checkpoint_zip" and self.pack_enabled:
                 reports = await self.checkpoint_zip()
                 result = json.dumps(reports) if reports else "error: register the exact ZIP path and known required members first"

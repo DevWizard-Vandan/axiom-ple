@@ -6,6 +6,31 @@ from experiments.audit_delivery import summarize
 
 
 class DeliveryAuditTests(unittest.TestCase):
+    def test_helper_and_stage_activity_without_content(self):
+        with tempfile.TemporaryDirectory() as td:
+            agent = Path(td) / "agent"
+            agent.mkdir()
+            (agent / "axiom-test.txt").write_text("harness: axiom: turn=120 registered=1 failures=11")
+            steps = []
+            for idx, (name, args, result) in enumerate([
+                ("exec", {"command":"def checkpoint(target, stage, members, previous=None): ZipFile"},
+                 {"status":"waiting", "missing":["private"]}),
+                ("write_file", {"path":"/tmp/axiom-stage-test/private"}, {}),
+                ("exec", {"command":"Build a ZIP from exactly the requested staged files"},
+                 {"status":"partial", "packed":["private"], "missing":["other"]})]):
+                steps.append({"source":"agent", "step_id":idx,
+                              "tool_calls":[{"function_name":name, "arguments":args}],
+                              "observation":{"results":[{"content":"exit_code=0\n"+json.dumps(result)}]}})
+            (agent / "trajectory.json").write_text(json.dumps({"steps":steps}))
+            report = summarize(Path(td), "/out/test.zip")
+            self.assertEqual(report["zip_helper_calls"], 2)
+            self.assertEqual(report["zip_status_counts"], {"waiting":1, "partial":1})
+            self.assertEqual(report["last_zip_result"]["packed"], 1)
+            self.assertEqual(report["stage_write_steps"], [1])
+            self.assertEqual(report["last_turn"]["failures"], 11)
+            self.assertEqual(report["possible_packaging_steps"], [])
+            self.assertNotIn("private", json.dumps(report))
+
     def test_absent_capture_is_unknown(self):
         with tempfile.TemporaryDirectory() as td:
             report = summarize(Path(td), "/app/output/submission.zip")

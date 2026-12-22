@@ -213,7 +213,9 @@ from scores. The comparison script rejects incomplete/mismatched measurements.
 
 The V6 RunPod development variant passed the local kit build, model proxy,
 WebSocket, smoke, MCP and cancellation checks. At turn 120, the registered
-output was still absent or empty. The final V6 score is pending. This
+output was still absent or empty. The wind-diaphragm-shear trial finished in
+2,589 seconds with a score of 0.000 and zero captured deliverable files.
+The directory preparation change below has only been tested offline. This
 repository tracks the source used to generate variants. The root manifest
 uses a provisional sponsored model. Local RunPod runs do not qualify it.
 
@@ -239,7 +241,9 @@ files or capture errors. The specific budget and state of scratch files
 remain uncertain.
 
 The RunPod launcher enables AXIOM_STAGE_ZIP for V6. Register exact member
-names from the task in set_deliverables. The returned stage directory is
+names from the task in set_deliverables. Registration now prepares the stage and nested member directories and
+reports the result. ZIPs without named members require manual packaging.
+The returned stage directory is
 for genuine requested files only. Keep scratch programs elsewhere. Use
 checkpoint_zip after generating files with shell tools. Direct writes to
 stage also trigger packaging. Periodic file checks retry packaging, with

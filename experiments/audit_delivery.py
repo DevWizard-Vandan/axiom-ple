@@ -29,6 +29,9 @@ def summarize(trial, expected):
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             if not line.startswith("harness: axiom:"):
                 continue
+            if line.startswith("harness: axiom: turn="):
+                report["last_turn"] = {k: int(v) for k, v in re.findall(
+                    r"\b(turn|calls|registered|failures)=(\d{1,9})\b", line)}
             for pattern, label in [
                 ("local credit guard", "cost guard"), ("local request quota", "request guard"),
                 ("two local call deadlines", "call watchdog"), ("budget stop", "budget stop"),
@@ -41,6 +44,8 @@ def summarize(trial, expected):
     report["harness_events"] = dict(Counter(events))
     report["last_events"] = events[-6:]
     checks, errors, writes, mentions, packages = [], Counter(), [], [], []
+    checkpoints, stage_refs, stage_writes = Counter(), [], []
+    helper_calls = 0
     for step in trajectory.get("steps", []):
         if step.get("source") != "agent":
             continue
@@ -52,11 +57,18 @@ def summarize(trial, expected):
                 continue
             cmd = str(args.get("command", ""))
             path = str(args.get("path", ""))
+            helper = "def checkpoint(target, stage, members" in cmd or "Build a ZIP from exactly the requested staged files" in cmd
+            if helper:
+                helper_calls += 1
+            elif "/tmp/axiom-stage-" in cmd or "/tmp/axiom-stage-" in path:
+                stage_refs.append(sid)
             if call.get("function_name") in ("write_file", "edit_file"):
                 writes.append(sid)
-            if "def check_contract(items)" not in cmd and (Path(expected).name in cmd or Path(expected).name in path):
+                if path.startswith("/tmp/axiom-stage-"):
+                    stage_writes.append(sid)
+            if not helper and "def check_contract(items)" not in cmd and (Path(expected).name in cmd or Path(expected).name in path):
                 mentions.append(sid)
-            if "def check_contract(items)" not in cmd and "def inspect_source(" not in cmd and "def inspect(path)" not in cmd and re.search(r"\b(?:ZipFile|make_archive|zip\s+-|zip\s+\S+\.zip)", cmd):
+            if not helper and "def check_contract(items)" not in cmd and "def inspect_source(" not in cmd and "def inspect(path)" not in cmd and re.search(r"\b(?:ZipFile|make_archive|zip\s+-|zip\s+\S+\.zip)", cmd):
                 packages.append(sid)
             for obs in vals:
                 if obs.get("source_call_id") and obs["source_call_id"] != call.get("tool_call_id"):
@@ -67,6 +79,21 @@ def summarize(trial, expected):
                     kinds = re.findall(r"(?m)^\s*(?:\w+\.)*([A-Za-z_]\w*(?:Error|Exception))\s*:", value)
                     errors[kinds[-1] if kinds else "nonzero exit"] += 1
                 # Identify the harness's own contract checker, never execute recorded code.
+                if helper:
+                    try:
+                        data, _ = json.JSONDecoder().raw_decode(value[value.index("{"):])
+                        state = data.get("status")
+                        if state not in ("prepared", "waiting", "partial", "complete", "external", "preserved", "error"):
+                            raise ValueError
+                        summary = {"step": sid, "status": state}
+                        for key in ("packed", "missing"):
+                            if isinstance(data.get(key), list):
+                                summary[key] = len(data[key])
+                        report["last_zip_result"] = summary
+                        checkpoints[state] += 1
+                    except (ValueError, AttributeError, TypeError):
+                        checkpoints["unreadable"] += 1
+                    continue
                 if "def check_contract(items)" not in cmd:
                     continue
                 start = value.find('[{')
@@ -82,7 +109,9 @@ def summarize(trial, expected):
                         checks.append([sid, "exact path" if row.get("path") == expected else "different path", status])
                 except (ValueError, TypeError, AttributeError):
                     checks.append([sid, "unreadable"])
-    report.update(contract_checks=checks[-16:], direct_write_steps=writes[-12:],
+    report.update(zip_helper_calls=helper_calls, zip_status_counts=dict(checkpoints),
+                  stage_reference_steps=stage_refs[-12:], stage_write_steps=stage_writes[-12:],
+                  contract_checks=checks[-16:], direct_write_steps=writes[-12:],
                   filename_mentions=mentions[-12:], possible_packaging_steps=packages[-12:],
                   failed_commands=dict(errors.most_common(12)))
     return report

@@ -74,7 +74,7 @@ for row in rows:
             try:
                 event = json.loads(raw.removeprefix('AXIOM_PROGRESS '))
                 if isinstance(event,dict):
-                    fields=('event','elapsed_s','phase','turns','requests','tools','failures','registered_outputs','checked_turn','nonempty_files','packed_members','structure_pass','check_unknown','cycle_recoveries','estimated_usd','duration_s','input_tokens','output_tokens','tool_calls','reasoning_chars','finish_reason','output_cap','effort','period','http_status','error_type')
+                    fields=('event','elapsed_s','phase','turns','requests','tools','failures','registered_outputs','staged_archives','package_errors','checked_turn','nonempty_files','packed_members','structure_pass','check_unknown','cycle_recoveries','estimated_usd','duration_s','input_tokens','output_tokens','tool_calls','reasoning_chars','finish_reason','output_cap','effort','period','http_status','error_type')
                     progress.append({k:event[k] for k in fields if k in event and isinstance(event[k], (int,float,str,type(None)))})
             except (ValueError, TypeError):
                 pass

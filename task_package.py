@@ -30,7 +30,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def checkpoint(target, stage, members, previous=None):
+def checkpoint(target, stage, members, previous=None, prepare=False):
     dst, root = Path(target), Path(stage)
     if dst.suffix.lower() != ".zip" or not members or len(set(members)) != len(members):
         raise ValueError("declare a ZIP and unique required member names")
@@ -39,6 +39,12 @@ def checkpoint(target, stage, members, previous=None):
     paths = {n: member_path(root, n) for n in members}
     if dst.resolve() in (p.resolve() for p in paths.values()):
         raise ValueError("destination cannot be an input")
+    if prepare:
+        if any(parent in paths.values() for p in paths.values() for parent in p.parents):
+            raise ValueError("a member cannot also be a directory")
+        for p in paths.values():
+            p.parent.mkdir(parents=True, exist_ok=True)
+        return {"status": "prepared"}
     if dst.exists() and (not previous or not dst.is_file() or digest(dst) != previous):
         return {"status": "external", "note": "Existing archive preserved. Verify it directly."}
     ready = {k: p for k, p in paths.items() if p.is_file() and p.stat().st_size}
