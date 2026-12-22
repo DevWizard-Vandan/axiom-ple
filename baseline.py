@@ -1352,21 +1352,22 @@ class Agent:
           **self.effort,
           **{self.token_limit: self.max_output},
       )
-      async for chunk in stream:
-        reply.usage = chunk.usage or reply.usage
-        if not chunk.choices:
-          continue
-        delta = chunk.choices[0].delta
-        reply.finish = chunk.choices[0].finish_reason or reply.finish
-        reply.text += delta.content or ""
-        reply.reasoning += (
-            getattr(delta, "reasoning_content", None)
-            or getattr(delta, "reasoning", None)
-            or ""
-        )
-        reply.extra = merged(reply.extra, extra_fields(delta, DELTA_FIELDS))
-        for part in delta.tool_calls or []:
-          reply.add_call(part)
+      async with stream:
+        async for chunk in stream:
+          reply.usage = chunk.usage or reply.usage
+          if not chunk.choices:
+            continue
+          delta = chunk.choices[0].delta
+          reply.finish = chunk.choices[0].finish_reason or reply.finish
+          reply.text += delta.content or ""
+          reply.reasoning += (
+              getattr(delta, "reasoning_content", None)
+              or getattr(delta, "reasoning", None)
+              or ""
+          )
+          reply.extra = merged(reply.extra, extra_fields(delta, DELTA_FIELDS))
+          for part in delta.tool_calls or []:
+            reply.add_call(part)
 
     try:
       await asyncio.wait_for(read(), None if left is None else left - reserve)
@@ -1431,40 +1432,41 @@ class Agent:
         max_output_tokens=self.max_output,
         **({"reasoning": {"effort": effort}} if effort else {}),
     )
-    async for event in stream:
-      kind = getattr(event, "type", "")
-      if kind == "response.output_text.delta":
-        reply.text += event.delta or ""
-      elif kind in ("error", "response.failed"):
-        raise stream_error(
-            getattr(getattr(event, "response", None), "error", None) or event
-        )
-      elif kind in ("response.completed", "response.incomplete"):
-        done = event.response
-        items = [i.model_dump(exclude_none=True) for i in done.output or []]
-        reply.extra = {"output_items": items}
-        reply.text = "".join(
-            part.get("text", "")
-            for item in items
-            if item.get("type") == "message"
-            for part in item.get("content") or []
-            if part.get("type") == "output_text"
-        )
-        for item in items:
-          if item.get("type") == "function_call":
-            reply.calls[len(reply.calls)] = {
-                "id": item.get("call_id") or "",
-                "name": item.get("name") or "",
-                "arguments": item.get("arguments") or "",
-                "extra": {},
-                "function_extra": {},
-            }
-        reply.usage = chat_usage(done.usage)
-        reason = getattr(done.incomplete_details, "reason", None)
-        if kind == "response.completed":
-          reply.finish = "tool_calls" if reply.calls else "stop"
-        else:
-          reply.finish = reason if reason == "content_filter" else "length"
+    async with stream:
+      async for event in stream:
+        kind = getattr(event, "type", "")
+        if kind == "response.output_text.delta":
+          reply.text += event.delta or ""
+        elif kind in ("error", "response.failed"):
+          raise stream_error(
+              getattr(getattr(event, "response", None), "error", None) or event
+          )
+        elif kind in ("response.completed", "response.incomplete"):
+          done = event.response
+          items = [i.model_dump(exclude_none=True) for i in done.output or []]
+          reply.extra = {"output_items": items}
+          reply.text = "".join(
+              part.get("text", "")
+              for item in items
+              if item.get("type") == "message"
+              for part in item.get("content") or []
+              if part.get("type") == "output_text"
+          )
+          for item in items:
+            if item.get("type") == "function_call":
+              reply.calls[len(reply.calls)] = {
+                  "id": item.get("call_id") or "",
+                  "name": item.get("name") or "",
+                  "arguments": item.get("arguments") or "",
+                  "extra": {},
+                  "function_extra": {},
+              }
+          reply.usage = chat_usage(done.usage)
+          reason = getattr(done.incomplete_details, "reason", None)
+          if kind == "response.completed":
+            reply.finish = "tool_calls" if reply.calls else "stop"
+          else:
+            reply.finish = reason if reason == "content_filter" else "length"
 
   async def record(self, reply: Reply) -> None:
     """Updates `prompt_tokens` from `reply` and reports token usage.

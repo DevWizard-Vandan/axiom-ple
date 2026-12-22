@@ -5,3 +5,9 @@
 __pycache__/
 *.pyc
 runs/
+.env.*
+local-private/
+*.pem
+*.key
+.venv-*/
+.pytest_cache/
