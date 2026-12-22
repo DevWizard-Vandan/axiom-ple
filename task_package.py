@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import sys
+import subprocess
 import tempfile
 import zipfile
 
@@ -30,7 +31,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def checkpoint(target, stage, members, previous=None, prepare=False):
+def checkpoint(target, stage, members, previous=None, prepare=False, build=None):
     dst, root = Path(target), Path(stage)
     if dst.suffix.lower() != ".zip" or not members or len(set(members)) != len(members):
         raise ValueError("declare a ZIP and unique required member names")
@@ -47,6 +48,22 @@ def checkpoint(target, stage, members, previous=None, prepare=False):
         return {"status": "prepared"}
     if dst.exists() and (not previous or not dst.is_file() or digest(dst) != previous):
         return {"status": "external", "note": "Existing archive preserved. Verify it directly."}
+    if build is not None:
+        # Run only in the task environment. Failed builds leave the last staged file intact.
+        output = paths[build["member"]]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+            candidate = Path(scratch) / output.name
+            with tempfile.TemporaryFile() as log:
+                proc = subprocess.run([sys.executable, "-c", build["python"]],
+                                      env=dict(os.environ, AXIOM_OUTPUT=str(candidate)),
+                                      stdout=log, stderr=subprocess.STDOUT, timeout=45)
+                if proc.returncode:
+                    log.seek(max(0, log.tell() - 1200))
+                    raise ValueError("Generator failed: " + log.read().decode(errors="replace")[-200:])
+            if candidate.is_symlink() or not candidate.is_file() or not candidate.stat().st_size:
+                raise ValueError("Generator must save a nonempty file to os.environ['AXIOM_OUTPUT']")
+            os.replace(candidate, output)
     ready = {k: p for k, p in paths.items() if p.is_file() and p.stat().st_size}
     missing = sorted(set(paths) - set(ready))
     if not ready:

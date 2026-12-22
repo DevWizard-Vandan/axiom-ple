@@ -99,6 +99,50 @@ class SyntheticTask:
 
 
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_checkpoint_redirects_scratch_work(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
+            a = harness.AxiomAgent(SyntheticTask(td), "full")
+            a.turns = 12
+            await a.run_tool("set_deliverables", {"items":[{"path":"/out/test.zip","members":["table.csv"]}]})
+            await a.verify_deliverables()
+            await a.run_tool("write_file", {"path":"/tmp/notes","content":"length 4 m"})
+            original = a.tools
+            async def complete(**kwargs):
+                self.assertEqual(kwargs["tool_choice"], "required")
+                names = [t["function"]["name"] for t in a.tools]
+                self.assertIn("build_member", names)
+                self.assertNotIn("write_file", names)
+                self.assertIn("table.csv", a.messages[-1]["content"])
+                raise RuntimeError("synthetic checkpoint reached")
+            a.complete = complete
+            with self.assertRaisesRegex(RuntimeError, "synthetic checkpoint reached"):
+                await a.run()
+            self.assertIs(a.tools, original)
+
+    async def test_generator_and_failed_revision(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
+            a = harness.AxiomAgent(SyntheticTask(td), "full")
+            a.turns = 10
+            await a.run_tool("set_deliverables", {"items":[{"path":"/out/test.zip","members":["data/report.csv","memo.txt"]}]})
+            await a.run_tool("write_file", {"path":"/tmp/work.py","content":"x=2"})
+            self.assertEqual(a.last_build_turn, 0)
+            self.assertTrue((await a.run_tool("build_member", {"member":"../bad","python":"pass"})).startswith("error:"))
+            args = {"member":"data/report.csv","python":"import os, pathlib; pathlib.Path(os.environ['AXIOM_OUTPUT']).write_bytes(b'x,y\\n2,4')"}
+            first = json.loads(await a.run_tool("build_member", args))
+            self.assertEqual(first["status"], "partial")
+            self.assertEqual(first["missing"], ["memo.txt"])
+            self.assertEqual(a.last_build_turn, 10)
+            dst = Path(td)/"out/test.zip"
+            before = dst.read_bytes()
+            for code in ["pass", args["python"] + "; raise ValueError('failed')"]:
+                self.assertTrue((await a.run_tool("build_member", dict(args, python=code))).startswith("error:"))
+                self.assertEqual(dst.read_bytes(), before)
+            done = await a.run_tool("build_member", {"member":"memo.txt","python":"import os; open(os.environ['AXIOM_OUTPUT'],'w').write('Two squared equals four.')"})
+            self.assertEqual(json.loads(done)["status"], "complete")
+            with zipfile.ZipFile(dst) as z:
+                self.assertEqual(z.read("data/report.csv"), b"x,y\n2,4")
+            self.assertEqual((await a.verify_deliverables())[0]["status"], "pass")
+
     async def test_manual_zip_is_explicit(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, AXIOM_STAGE_ZIP="1"):
             a = harness.AxiomAgent(SyntheticTask(td), "full")

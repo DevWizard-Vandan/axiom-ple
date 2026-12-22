@@ -158,6 +158,7 @@ class AxiomAgent(core.Agent):
         if mode in {"ledger", "full"}:
             self.tools += ENGINEERING_TOOLS
             if self.pack_enabled:
+                self.tools.append(core.tool("build_member", "Generate one registered ZIP member in the task sandbox. Supply its exact relative name and Python code (45s) that saves the real deliverable to os.environ['AXIOM_OUTPUT']. Import os. Automatically stages and checks the ZIP. No placeholders.", ["member", "python"], member=STR, python=STR, archive=STR))
                 self.tools.append(core.tool("checkpoint_zip", "Package the registered ZIP from its dedicated staging directory. Include only genuine requested outputs. Reopen and CRC-check the ZIP, returning missing members.", []))
             if HAS_VISION:
                 self.tools.append(DRAWING_TOOL)
@@ -309,15 +310,19 @@ class AxiomAgent(core.Agent):
             guidance.append("Automatic packaging is inactive for ZIPs without members. Register exact member names from the brief if specified. Otherwise build the requested ZIP directly and verify it.")
         return json.dumps({"registered": staged, "next": " ".join(guidance) or "Build substantive engineering outputs from verified project inputs; verify before final."})
 
-    async def checkpoint_zip(self, prepare=False):
+    async def checkpoint_zip(self, prepare=False, build=None, archive=None):
         code = (HERE / "task_package.py").read_text(encoding="utf-8")
         reports = {}
         for item in self.contract:
             if "stage" not in item:
                 continue
             path = item["path"]
+            if archive is not None and path != archive:
+                continue
             args = dict(target=path, stage=item["stage"], members=item["members"],
                         previous=self.package_digest.get(path), prepare=prepare)
+            if build is not None:
+                args["build"] = build
             try:
                 response = await self.session.exec("python3 -c " + shlex.quote(code) + " " +
                                                    shlex.quote(json.dumps(args)), 60)
@@ -333,9 +338,10 @@ class AxiomAgent(core.Agent):
         if prepare:
             self._progress("zip_prepare", package_errors=sum(r.get("status") != "prepared" for r in reports.values()))
             return reports
-        self.pack_report = reports
+        self.pack_report.update(reports)
         if reports:
-            self._progress("zip_checkpoint", packed_members=sum(len(r.get("packed", [])) for r in reports.values()))
+            self.output_status["packed_members"] = sum(len(r.get("packed", [])) for r in self.pack_report.values())
+            self._progress("zip_checkpoint")
         return reports
 
     async def verify_deliverables(self):
@@ -500,6 +506,19 @@ class AxiomAgent(core.Agent):
                     registration = json.loads(result)
                     registration["preparation"] = await self.checkpoint_zip(prepare=True)
                     result = json.dumps(registration)
+            elif name == "build_member" and self.pack_enabled:
+                member, code = args["member"], args["python"]
+                matches = [i["path"] for i in self.contract if "stage" in i and member in i["members"]
+                           and (not args.get("archive") or args["archive"] == i["path"])]
+                if len(matches) != 1 or not isinstance(code, str) or not code.strip():
+                    raise ValueError("Specify one registered member and Python generator. Include archive path if ambiguous.")
+                reports = await self.checkpoint_zip(build={"member": member, "python": code}, archive=matches[0])
+                report = reports[matches[0]]
+                result = json.dumps(report)
+                if member not in report.get("packed", []):
+                    result = "error: " + result
+                else:
+                    self.last_build_turn = self.turns
             elif name == "checkpoint_zip" and self.pack_enabled:
                 reports = await self.checkpoint_zip()
                 result = json.dumps(reports) if reports else "error: register the exact ZIP path and known required members first"
@@ -532,12 +551,12 @@ class AxiomAgent(core.Agent):
             # with unreliable model-generated notes. Do not use evaluator files.
             self.brief, self.brief_path = core.clip(result, 16000), path
         if self.pack_enabled and name in {"write_file", "edit_file"} and path and not result.startswith("error:"):
-            self.last_build_turn = self.turns
             if path not in self.work_paths:
                 self.work_paths.append(path)
             if any(self.path(path).startswith(stage + "/") for stage in self.stages.values()):
+                self.last_build_turn = self.turns
                 result += "\nArchive status: " + json.dumps(await self.checkpoint_zip())
-        label = path or str(action_args.get("command", action_args.get("tool", "")))
+        label = path or str(action_args.get("member", action_args.get("command", action_args.get("tool", ""))))
         self.recent_actions.append(f"{name} {core.clip(label, 180)} => {core.clip(result, 260)}")
         # Repeated unchanged results suggest a stalled workflow. This is advice,
         # not a ban on tool retries or repeat reads after mutation.
@@ -696,7 +715,7 @@ class AxiomAgent(core.Agent):
         if self.pack_enabled:
             system += ("\nFor ZIP tasks, register every explicitly requested member with set_deliverables. "
                        "Use the returned stage directory for genuine deliverables, matching member paths exactly. "
-                       "Keep reusable calculation code in /tmp, using write_file and edit_file. "
+                       "Prefer build_member for one supported output at a time. Import os and save to os.environ['AXIOM_OUTPUT']. "
                        "Run the script and checkpoint_zip after generating each usable file. "
                        "Do not stage scratch files, source templates, fabricated data or placeholders. "
                        "The archive checker verifies structure only. Inspect contents separately.")
@@ -733,7 +752,20 @@ class AxiomAgent(core.Agent):
                           and self.turns % 12 == 0 and self.turns - self.last_build_turn >= 10
                           and any(i["path"].lower().endswith(".zip") for i in self.contract))
             original_tools = self.tools
-            if build_turn:
+            pending = {i["path"]: self.pack_report.get(i["path"], {}).get("missing", i["members"])
+                       for i in self.contract if "stage" in i and self.pack_report.get(i["path"], {}).get("status") in ("waiting", "partial")}
+            pending = {k: v for k, v in pending.items() if v}
+            if pending and self.phase == "worker" and self.turns % 12 == 0:
+                build_turn = True
+                self.tools = [t for t in original_tools if t["function"]["name"] in {"build_member", "record_evidence", "set_deliverables"}]
+                self.messages.append({"role": "user", "content":
+                    "Choose one missing member supported by your verified inputs. Use build_member now. "
+                    "Import os and save to os.environ['AXIOM_OUTPUT']. Check the result before continuing. "
+                    "If blocked, record the precise missing evidence and obtain it next turn. Never fabricate data "
+                    "or create placeholders. Correct registration only if the brief requires it. Missing by archive: "
+                    + core.clip(json.dumps(pending), 3000)})
+                self._progress("member_checkpoint")
+            elif build_turn:
                 self.tools = [t for t in original_tools if t["function"]["name"] in
                               {"write_file", "edit_file", "record_evidence", "set_deliverables"}]
                 self.messages.append({"role": "user", "content":

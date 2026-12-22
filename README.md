@@ -233,14 +233,19 @@ uses a provisional sponsored model. Local RunPod runs do not qualify it.
 No benchmark results, task answers, or artifacts are manufactured or hardcoded.
 
 
-### V6 local ZIP checkpoints
+### V7 local ZIP generation
 
 The V5 wind run stopped on a budget guard. All 14 recorded checks found
 the registered archive absent or empty. The capture report lists no skipped
 files or capture errors. The specific budget and state of scratch files
 remain uncertain.
 
-The RunPod launcher enables AXIOM_STAGE_ZIP for V6. Register exact member
+The V6 audit recorded 15 waiting checkpoints and 11 direct write actions.
+None of those actions targeted staging. The last check lacked all five
+registered members. The provider/deadline stop did not identify which
+condition ended the run. The V7 changes below are tested offline only.
+
+The RunPod launcher enables AXIOM_STAGE_ZIP for V7. Register exact member
 names from the task in set_deliverables. Registration now prepares the stage and nested member directories and
 reports the result. ZIPs without named members require manual packaging.
 The returned stage directory is
@@ -251,7 +256,10 @@ a CRC read-back and atomic replacement. Unrecognized existing archives
 are preserved. Partial archives are marked incomplete in the checks.
 The harness verifies ZIP structure only. An agent must still review the
 engineering content and ensure the registered member list is complete.
-After an empty ZIP checkpoint and ten turns without a direct write/edit,
-one model turn offers coding, evidence logging, and contract registration
-tools. Normal tools return on the following turn. No benchmark-specific
-paths or answers are built into this feature.
+Every 12 worker turns, when a checkpoint reports missing members, the
+agent can generate one member, record a specific blocker, or correct its
+registration. The full tool set returns the next turn. The build_member
+tool runs Python in the task container for up to 45 seconds. Save the
+requested file to os.environ['AXIOM_OUTPUT']. A successful nonempty
+output replaces the staged member and triggers packaging. Scratch writes
+no longer postpone this prompt.

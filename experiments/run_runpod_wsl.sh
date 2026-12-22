@@ -30,7 +30,7 @@ echo 'RunPod GLM-5.3 public Model API. Confirm your promotional credits apply to
 if [[ "$probe_only" == 1 ]]; then
   echo 'Probe only: two small synthetic requests, no benchmark or Docker build.'
 else
-  echo 'V6: incremental ZIP checkpoints, low reasoning, 6144 output tokens/call (8192 on truncation recovery), 240s call watchdog, 45-minute model-call window. This run has a conservative ~$4 model-call guard for the benchmark; the probe and kit smoke checks are additional small requests. It is not a provider-side hard billing cap.'
+  echo 'V7: single-member ZIP generation, low reasoning, 6144 output tokens/call (8192 on truncation recovery), 240s call watchdog, 45-minute model-call window. This run has a conservative ~$4 model-call guard for the benchmark; the probe and kit smoke checks are additional small requests. It is not a provider-side hard billing cap.'
 fi
 read -r -p 'Type YES to proceed using available RunPod credits only (do not enable auto-refill): ' confirmed
 [[ "$confirmed" == YES ]] || { echo 'Cancelled before API calls'; exit 0; }
@@ -93,10 +93,10 @@ fi
 
 files=(baseline.py engineering.py harness.py serve.py taskbridge.py task_inspect.py task_render.py task_source.py task_contract.py task_package.py requirements.txt)
 fingerprint="$(cd "$source_repo" && { sha256sum "${files[@]}" submission.yaml experiments/run_runpod_wsl.sh; git rev-parse HEAD; } | sha256sum | cut -c1-10)"
-variant="$root/axiom-local-glm53-v6-$fingerprint"
+variant="$root/axiom-local-glm53-v7-$fingerprint"
 if [[ ! -e "$variant" ]]; then
   uv run python "$source_repo/experiments/make_variant.py" "$source_repo" "$variant" \
-    --model openai-compatible/glm-5.3 --model-base-url "$url" --mode full --name "axiom-glm53-v6-$fingerprint" \
+    --model openai-compatible/glm-5.3 --model-base-url "$url" --mode full --name "axiom-glm53-v7-$fingerprint" \
     --max-turns 180 --audit-turns 16 --max-output-tokens 6144 --compact-at 60000 --effort low
   for f in "${files[@]}"; do cp -- "$source_repo/$f" "$variant/$f"; done
   uv run python - "$variant/submission.yaml" <<'PY'
@@ -106,7 +106,7 @@ d['env'].update(AXIOM_ROLLING_CONTEXT='1', AXIOM_CONTEXT_WINDOW='262144', AXIOM_
 p.write_text(yaml.safe_dump(d, sort_keys=False), encoding='utf-8')
 PY
   git -C "$variant" add -- "${files[@]}" submission.yaml
-  git -C "$variant" -c user.name='AXIOM local experiment' -c user.email='axiom-local@localhost' commit -m 'RunPod GLM-5.3 V6 incremental delivery dev experiment'
+  git -C "$variant" -c user.name='AXIOM local experiment' -c user.email='axiom-local@localhost' commit -m 'RunPod GLM-5.3 V7 single-member delivery dev experiment'
 fi
 echo "Local dev variant: $variant"
 uv run python -m kit validate "$variant"

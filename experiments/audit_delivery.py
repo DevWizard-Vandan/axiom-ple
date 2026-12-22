@@ -60,7 +60,7 @@ def summarize(trial, expected):
             helper = "def checkpoint(target, stage, members" in cmd or "Build a ZIP from exactly the requested staged files" in cmd
             if helper:
                 helper_calls += 1
-            elif "/tmp/axiom-stage-" in cmd or "/tmp/axiom-stage-" in path:
+            elif "def check_contract(items)" not in cmd and ("/tmp/axiom-stage-" in cmd or "/tmp/axiom-stage-" in path):
                 stage_refs.append(sid)
             if call.get("function_name") in ("write_file", "edit_file"):
                 writes.append(sid)

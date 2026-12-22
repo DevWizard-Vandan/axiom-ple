@@ -50,12 +50,13 @@ class DeliveryAuditTests(unittest.TestCase):
                         "tool_calls": [{"function_name": "exec", "arguments": {"command": cmd}}],
                         "observation": {"results": [{"content": obs}]}}
             rows = [{"path": expected, "status": "fail"}]
-            steps = [step(1, "def check_contract(items): ZipFile submission.zip", "exit_code=0\n"+json.dumps(rows)),
+            steps = [step(1, "def check_contract(items): ZipFile submission.zip /tmp/axiom-stage-example", "exit_code=0\n"+json.dumps(rows)),
                      step(2, "zip -r /tmp/submission.zip data", "exit_code=1\nTypeError: private text"),
                      step(3, "def check_contract(items):", "exit_code=0\n"+json.dumps([{"path":"/tmp/submission.zip","status":"pass"}]))]
             (agent / "trajectory.json").write_text(json.dumps({"steps": steps}))
             report = summarize(trial, expected)
             self.assertEqual(report["contract_checks"], [[1,"exact path","file absent/empty"], [3,"different path","pass"]])
+            self.assertEqual(report["stage_reference_steps"], [])
             self.assertEqual(report["possible_packaging_steps"], [2])
             self.assertEqual(report["failed_commands"], {"TypeError": 1})
             self.assertFalse(report["expected_captured"])
