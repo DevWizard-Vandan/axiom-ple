@@ -2,10 +2,30 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from experiments.audit_delivery import summarize
+import zipfile
+from experiments.audit_delivery import summarize, inspect_export
 
 
 class DeliveryAuditTests(unittest.TestCase):
+    def test_export_partial_and_bad_inner_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "output.zip"
+            self.assertIn("absent", inspect_export(path)["status"])
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("private.xlsx", b"invalid private data")
+                z.writestr("doc.pdf", b"%PDF-example")
+                z.writestr("dir/table.csv", b"x,y\n2,4")
+            report = inspect_export(path, {"private.xlsx","doc.pdf","table.csv","plan.dxf"})
+            self.assertEqual(report["status"], "CRC checked")
+            self.assertEqual(report["missing_registered"], 2)
+            self.assertEqual(report["unregistered"], 1)
+            self.assertFalse(report["members"][0]["office_main_part"])
+            self.assertTrue(report["members"][1]["pdf_header"])
+            self.assertEqual(report["members"][2]["lines"], 2)
+            self.assertNotIn("private", json.dumps(report))
+            path.write_bytes(b"broken")
+            self.assertEqual(inspect_export(path)["status"], "BadZipFile")
+
     def test_helper_and_stage_activity_without_content(self):
         with tempfile.TemporaryDirectory() as td:
             agent = Path(td) / "agent"

@@ -4,6 +4,57 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import zipfile
+import zlib
+import io
+from pathlib import PurePosixPath
+
+
+def inspect_export(path, registered=None):
+    """Inspect generated files only, without extracting or executing them."""
+    if not path.is_file():
+        return {"status": "absent at expected export path"}
+    report = {"bytes": path.stat().st_size}
+    try:
+        with zipfile.ZipFile(path) as z:
+            files = [i for i in z.infolist() if not i.is_dir()]
+            names = {i.filename for i in files}
+            report.update(count=len(files), duplicates=len(files)-len(names),
+                          empty=sum(i.file_size == 0 for i in files),
+                          unsafe_paths=sum(n.startswith("/") or ".." in PurePosixPath(n).parts
+                                           or "\\" in n or ":" in n for n in names))
+            if registered:
+                report.update(registered_count=len(registered),
+                              missing_registered=len(registered - names),
+                              unregistered=len(names - registered))
+            if len(files) > 200 or sum(i.file_size for i in files) > 128 * 1024**2:
+                return dict(report, status="inspection size limit")
+            report["members"] = []
+            for info in files:
+                ext = PurePosixPath(info.filename).suffix.lower()
+                data = z.read(info)
+                row = {"type": ext if ext in {".csv",".json",".txt",".md",".pdf",".xlsx",".docx",".dxf",".ifc",".py",".png",".zip"} else "other",
+                       "bytes": len(data), "depth": info.filename.count("/")}
+                if ext == ".pdf":
+                    row["pdf_header"] = data.startswith(b"%PDF-")
+                elif ext in (".xlsx", ".docx"):
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(data)) as doc:
+                            main = "xl/workbook.xml" if ext == ".xlsx" else "word/document.xml"
+                            row["office_main_part"] = main in doc.namelist()
+                            if ext == ".xlsx":
+                                row["sheet_parts"] = sum(bool(re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)) for n in doc.namelist())
+                    except zipfile.BadZipFile:
+                        row["office_main_part"] = False
+                elif ext == ".dxf":
+                    row["dxf_eof"] = data.rstrip().endswith(b"EOF")
+                elif ext in (".csv", ".txt", ".md", ".py"):
+                    row["lines"] = data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+                report["members"].append(row)
+            report["status"] = "CRC checked" if files else "empty archive"
+    except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, ValueError) as exc:
+        report["status"] = type(exc).__name__
+    return report
 
 
 def read(path):
@@ -13,7 +64,7 @@ def read(path):
         return {}
 
 
-def summarize(trial, expected):
+def summarize(trial, expected, export=None):
     agent = trial / "agent"
     capture = read(trial / "deliverables" / "capture.json")
     trajectory = read(agent / "trajectory.json")
@@ -49,6 +100,7 @@ def summarize(trial, expected):
     checks, errors, writes, mentions, packages = [], Counter(), [], [], []
     checkpoints, stage_refs, stage_writes = Counter(), [], []
     helper_calls = 0
+    registered = None
     for step in trajectory.get("steps", []):
         if step.get("source") != "agent":
             continue
@@ -89,6 +141,10 @@ def summarize(trial, expected):
                         if state not in ("prepared", "waiting", "partial", "complete", "external", "preserved", "error"):
                             raise ValueError
                         summary = {"step": sid, "status": state}
+                        if state in ("waiting", "partial", "complete") and isinstance(data.get("missing"), list):
+                            members = data.get("packed", []) + data["missing"]
+                            if members and all(isinstance(m, str) for m in members):
+                                registered = set(members)
                         for key in ("packed", "missing"):
                             if isinstance(data.get(key), list):
                                 summary[key] = len(data[key])
@@ -112,6 +168,8 @@ def summarize(trial, expected):
                         checks.append([sid, "exact path" if row.get("path") == expected else "different path", status])
                 except (ValueError, TypeError, AttributeError):
                     checks.append([sid, "unreadable"])
+    if export is not None and expected.lower().endswith(".zip"):
+        report["run_export"] = inspect_export(export, registered)
     report.update(zip_helper_calls=helper_calls, zip_status_counts=dict(checkpoints),
                   stage_reference_steps=stage_refs[-12:], stage_write_steps=stage_writes[-12:],
                   contract_checks=checks[-16:], direct_write_steps=writes[-12:],
@@ -139,7 +197,8 @@ def main():
         raise SystemExit("No matching agent directory in this run.")
     for agent in trials:
         print(agent.parent.name)
-        print(json.dumps(summarize(agent.parent, paths[0]), indent=2))
+        export = run / "artifacts" / task["id"] / "files" / paths[0].lstrip("/")
+        print(json.dumps(summarize(agent.parent, paths[0], export), indent=2))
     print("Mentions and command patterns are hints only. Capture confirms collection.")
 
 

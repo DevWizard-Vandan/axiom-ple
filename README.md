@@ -243,7 +243,11 @@ remain uncertain.
 The V6 audit recorded 15 waiting checkpoints and 11 direct write actions.
 None of those actions targeted staging. The last check lacked all five
 registered members. The provider/deadline stop did not identify which
-condition ended the run. The V7 changes below are tested offline only.
+condition ended the run. V7 packaged at least one member by turn 86. The local wind trial
+finished in 2,592 seconds with a score of 0.000. The kit exported the
+task without a refusal. Archive completeness and content quality still
+need verification. Later changes to member selection and diagnostics
+have only been tested offline.
 
 The RunPod launcher enables AXIOM_STAGE_ZIP for V7. Register exact member
 names from the task in set_deliverables. Registration now prepares the stage and nested member directories and
